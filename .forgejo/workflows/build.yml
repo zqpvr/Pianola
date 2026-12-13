@@ -8,58 +8,35 @@ on:
 
 jobs:
   windows:
-    # The Windows build runs under Wine, from WineHQ's newest stable release, with the newest stable Windows Python.
-    runs-on: ubuntu-latest
-    env:
-      WINEDEBUG: -all
-      WINEPREFIX: /tmp/wine
-      # Without these Wine stops at first start to offer its .NET and browser add-ons, which nobody can answer here.
-      WINEDLLOVERRIDES: mscoree,mshtml=
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install Wine
-        run: |
-          . /etc/os-release
-          sudo dpkg --add-architecture i386
-          sudo mkdir -pm755 /etc/apt/keyrings
-          # apt only reads the key in binary form
-          wget -qO- https://dl.winehq.org/wine-builds/winehq.key | sudo gpg --dearmor --yes -o /etc/apt/keyrings/winehq-archive.key
-          sudo wget -qNP /etc/apt/sources.list.d/ "https://dl.winehq.org/wine-builds/ubuntu/dists/$VERSION_CODENAME/winehq-$VERSION_CODENAME.sources"
-          sudo apt-get update -q
-          DEBIAN_FRONTEND=noninteractive sudo -E apt-get install -y -q --install-recommends winehq-stable xvfb xauth > /dev/null
-          wine --version
-          xvfb-run -a sh -c 'wineboot --init && wineserver -w'
-      - name: Install Windows Python
-        run: |
-          # The newest Python with a final 64-bit Windows installer, one per minor version, newest first. A version this
-          # Wine can't run yet (3.15's calendar module uses a date format Wine lacks) falls back to the one before.
-          for V in $(curl -sSf https://www.python.org/ftp/python/ | grep -o 'href="3\.[0-9]*\.[0-9]*/"' | grep -o '3\.[0-9]*\.[0-9]*' | sort -uV | tac | head -40 \
-                     | while read -r v; do curl -sfI "https://www.python.org/ftp/python/$v/python-$v-amd64.exe" > /dev/null && echo "$v"; done \
-                     | awk -F. '!seen[$1"."$2]++' | head -3); do
-            curl -sSfLo "$RUNNER_TEMP/python.exe" "https://www.python.org/ftp/python/$V/python-$V-amd64.exe"
-            xvfb-run -a sh -c "wine '$RUNNER_TEMP/python.exe' /quiet InstallAllUsers=0 PrependPath=0 Include_test=0 Include_launcher=0 && wineserver -w"
-            PY=$(find "$WINEPREFIX/drive_c/users" -name python.exe -path "*Python$(echo "$V" | cut -d. -f1-2 | tr -d .)/*" | head -1)
-            if [ -n "$PY" ] && wine "$PY" -m pip --version > /dev/null 2>&1; then break; fi
-            echo "::warning::Python $V doesn't work under $(wine --version) yet, trying the version before"
-            PY=
-          done
-          [ -n "$PY" ]
-          echo "PY=$PY" >> "$GITHUB_ENV"
-          wine "$PY" --version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.x"
       - name: Test
-        run: xvfb-run -a wine "$PY" -m unittest discover -s tests -v
+        shell: pwsh
+        run: python -m unittest discover -s tests -v
       - name: Build
+        shell: pwsh
         run: |
-          wine "$PY" -m pip install -q pyinstaller
-          wine "$PY" -m PyInstaller --onefile --clean --noconfirm --name Pianola-windows-x64 main.py
+          python -m pip install -q pyinstaller
+          python -m PyInstaller --onefile --clean --noconfirm --name Pianola-windows-x64 main.py
       - name: Smoke-test the executable
+        shell: pwsh
         run: |
-          exe=dist/Pianola-windows-x64.exe
-          wine $exe --version
-          wine $exe --keys
-          wine $exe songs/demo.txt --analyze
-          # Opened with no arguments it is the window; it must still be up when timeout ends it, 124 is the pass.
-          xvfb-run -a timeout 8 wine $exe || [ $? -eq 124 ]
+          $exe = "dist\Pianola-windows-x64.exe"
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --keys
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe songs\demo.txt --analyze
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Opened with no arguments it is the window; it must stay running until stopped.
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "GUI exited prematurely with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
       - uses: https://code.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
         with:
           name: windows
