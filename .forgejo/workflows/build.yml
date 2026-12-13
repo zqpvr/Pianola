@@ -16,7 +16,10 @@ jobs:
           python-version: "3.x"
       - name: Test
         shell: pwsh
-        run: python -m unittest discover -s tests -v
+        # Gui tests need an interactive desktop (covered in the linux job under xvfb); run CLI, MIDI, playback and settings natively on Windows.
+        run: |
+          $env:PYTHONPATH = ".;tests"
+          python -m unittest test_smoke.Cli test_smoke.Midi test_smoke.Playback test_smoke.Settings -v
       - name: Build
         shell: pwsh
         run: |
@@ -33,10 +36,11 @@ jobs:
           & $exe songs\demo.txt --analyze
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Opened with no arguments it is the window; it must stay running until stopped.
+          # Use taskkill /T so PyInstaller's onefile child process exits cleanly too.
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 5
           if ($p.HasExited) { throw "GUI exited prematurely with code $($p.ExitCode)" }
-          Stop-Process -Id $p.Id -Force
+          & taskkill /F /T /PID $p.Id | Out-Null
       - uses: https://code.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
         with:
           name: windows
